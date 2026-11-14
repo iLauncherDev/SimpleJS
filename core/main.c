@@ -1,4 +1,5 @@
 #include <default.h>
+#include <lib/map_list.h>
 #include <mm/gc.h>
 #include <builtin_object/dynamic_object.h>
 
@@ -9,6 +10,8 @@ simplejs_status_t SIMPLEJS_API simplejs_init()
     simplejs_status_t status = SIMPLEJS_STATUS_SUCCESS;
 
     SIMPLEJS_REQUIRE_SUCCESS(simplejs_platform_init(), result, status);
+
+    SIMPLEJS_REQUIRE_SUCCESS(simplejs_init_map_list_pool(), result, status);
 
     simplejs_initialize_composite_list();
 
@@ -25,4 +28,6 @@ void SIMPLEJS_API simplejs_uninit()
     simplejs_builtin_uninit_dynamic_object();
 
     simplejs_uninit_object();
+
+    simplejs_uninit_map_list_pool();
 }
