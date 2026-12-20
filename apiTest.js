@@ -104,6 +104,8 @@ my_dynamic_string.length = 0;
 my_dynamic_string[my_dynamic_string.length] = "Hello";
 my_dynamic_string[my_dynamic_string.length] = " World Ç";
 
+var funcValue = function (fucking_argument_0, fucking_argument_1) { return fucking_argument_0 + fucking_argument_1; }(1, 2);
+
 for (var i = 0, len = 0; i < my_dynamic_string.length; i += len)
 {
     var char = my_dynamic_string.charAt(i, &len);
@@ -111,6 +113,8 @@ for (var i = 0, len = 0; i < my_dynamic_string.length; i += len)
     print(char);
 }
 print("\n");
+
+print(funcValue, "\n");
 
 var my_fucking_var = 10;
 
