@@ -178,8 +178,10 @@ void _simplejs_parser_printf(char *file, int line, char *fmt, ...)
 
 #define simplejs_parser_printf(fmt, ...) _simplejs_parser_printf(__FILE__, __LINE__, fmt, ##__VA_ARGS__)
 
-static simplejs_ast_node_type_t simplejs_get_node_type_for_unary_operator(simplejs_utf8_string_t *string, int string_cut, bool assign_first)
+static simplejs_ast_node_type_t simplejs_get_node_type_for_unary_operator(simplejs_token_t *token, int string_cut, bool assign_first)
 {
+    simplejs_utf8_string_t *string = token->string;
+
     int len = string->valid_size - string_cut;
 
     for (size_t i = 0; i < sizeof(unary_operators_type_node) / sizeof(*unary_operators_type_node); i++)
@@ -199,8 +201,10 @@ static simplejs_ast_node_type_t simplejs_get_node_type_for_unary_operator(simple
     return SIMPLEJS_AST_NODE_TYPE_UNARY_OPERATOR;
 }
 
-static simplejs_ast_node_type_t simplejs_get_node_type_for_binary_operator(simplejs_utf8_string_t *string, int string_cut)
+static simplejs_ast_node_type_t simplejs_get_node_type_for_binary_operator(simplejs_token_t *token, int string_cut)
 {
+    simplejs_utf8_string_t *string = token->string;
+
     int len = string->valid_size - string_cut;
 
     for (size_t i = 0; i < sizeof(binary_operators_type_node) / sizeof(*binary_operators_type_node); i++)
@@ -323,28 +327,6 @@ static simplejs_status_t simplejs_make_binary_node(simplejs_token_t *operator, s
 
 result:
     return status;
-}
-
-static simplejs_token_t *simplejs_token_next(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **start_token)
-{
-    simplejs_token_t *token = simplejs_get_list_entry_structure(*start_token);
-
-    (*start_token) = (*start_token)->next;
-    return token;
-}
-
-static simplejs_token_t *simplejs_token_prev(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **start_token)
-{
-    simplejs_token_t *token = simplejs_get_list_entry_structure(*start_token);
-
-    (*start_token) = (*start_token)->prev;
-    return token;
-}
-
-static simplejs_token_t *simplejs_token_peek(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **start_token)
-{
-    simplejs_token_t *token = simplejs_get_list_entry_structure(*start_token);
-    return token;
 }
 
 static bool simplejs_get_scoped_reference_callback(simplejs_ast_scope_context_t *scope_context, void *context, void *out, bool is_out_of_function)
@@ -739,6 +721,30 @@ static simplejs_status_t simplejs_nud(
         goto result;
     }
 
+    if (simplejs_check_token_keyword(token, "function"))
+    {
+        status = simplejs_alloc_ast_node(SIMPLEJS_AST_NODE_TYPE_EXPRESSION, out);
+        if (!SIMPLEJS_SUCCESS(status))
+            goto result;
+
+        (*out)->_saved_parser_state = parser_ctx->state;
+        parser_ctx->state = SIMPLEJS_PARSER_STATE_IDLE;
+
+        simplejs_parser_printf("function start\n");
+
+        simplejs_push_ast_to_stack(parser_ctx, *out);
+
+        simplejs_token_prev(parser_ctx, start_token);
+        status = simplejs_parse_tokens(parser_ctx, start_token, true);
+        if (!SIMPLEJS_SUCCESS(status))
+            goto result;
+
+        simplejs_pop_ast_from_stack(parser_ctx);
+
+        simplejs_parser_printf("function end\n");
+        goto result;
+    }
+
     if (simplejs_check_token_expr_keyword(token, "undefined"))
     {
         status = simplejs_alloc_ast_node(SIMPLEJS_AST_NODE_TYPE_UNDEFINED, out);
@@ -827,7 +833,7 @@ static simplejs_status_t simplejs_nud(
         simplejs_check_token_operator(token, "!") ||
         simplejs_check_token_operator(token, "~"))
     {
-        simplejs_ast_node_type_t node_type = simplejs_get_node_type_for_unary_operator(token->string, 0, false);
+        simplejs_ast_node_type_t node_type = simplejs_get_node_type_for_unary_operator(token, 0, false);
 
         status = simplejs_parse_expression(parser_ctx, start_token, &right, 130, end_operators, end_operators_size);
         if (!SIMPLEJS_SUCCESS(status))
@@ -864,6 +870,10 @@ result:
 
     return status;
 }
+
+static char *keywords[] = {
+    "function",
+};
 
 static char *expression_operators[] = {
     "=",
@@ -922,6 +932,7 @@ static char *expression_assign_operators[] = {
         return false;                                                 \
     }
 
+PARSER_FUNC_IS_ON_STRING(__is_keyword, keywords)
 PARSER_FUNC_IS_ON_STRING(__is_operator, expression_operators)
 PARSER_FUNC_IS_ON_STRING(__is_assign_operator, expression_assign_operators)
 
@@ -930,17 +941,23 @@ static bool is_assign_operator(simplejs_token_t *operator_token, int string_cut)
     return __is_assign_operator(operator_token->string->buffer, string_cut);
 }
 
-static bool is_operator(simplejs_parser_ctx_t *parser_ctx, simplejs_token_t *operator_token)
+static bool is_valid_token(simplejs_parser_ctx_t *parser_ctx, simplejs_token_t *operator_token)
 {
     simplejs_parser_printf("operator->type = %s\n", simplejs_get_token_type_string(operator_token->type));
     simplejs_parser_printf("operator->string = \"%s\"\n", operator_token->string->buffer);
 
-    if (operator_token->type != SIMPLEJS_TOKEN_TYPE_OPERATOR)
-        return false;
+    bool is_operator =
+        operator_token->type == SIMPLEJS_TOKEN_TYPE_OPERATOR &&
+        (__is_operator(operator_token->string->buffer, 0) | is_assign_operator(operator_token, 0));
 
-    simplejs_parser_printf("is_operator = %u\n", __is_operator(operator_token->string->buffer, 0));
+    bool is_keyword =
+        operator_token->type == SIMPLEJS_TOKEN_TYPE_KEYWORD &&
+        __is_keyword(operator_token->string->buffer, 0);
 
-    return __is_operator(operator_token->string->buffer, 0) | is_assign_operator(operator_token, 0);
+    simplejs_parser_printf("is_operator = %u\n", is_operator);
+    simplejs_parser_printf("is_keyword = %u\n", is_keyword);
+
+    return is_operator | is_keyword;
 }
 
 simplejs_status_t simplejs_process_operator(
@@ -953,8 +970,8 @@ simplejs_status_t simplejs_process_operator(
 
     simplejs_ast_node_t *right = NULL;
 
-    simplejs_ast_node_type_t unary_node_type = simplejs_get_node_type_for_unary_operator(operator_token->string, string_cut, true);
-    simplejs_ast_node_type_t binary_node_type = simplejs_get_node_type_for_binary_operator(operator_token->string, string_cut);
+    simplejs_ast_node_type_t unary_node_type = simplejs_get_node_type_for_unary_operator(operator_token, string_cut, true);
+    simplejs_ast_node_type_t binary_node_type = simplejs_get_node_type_for_binary_operator(operator_token, string_cut);
 
     bool is_unary = unary_node_type != SIMPLEJS_AST_NODE_TYPE_UNARY_OPERATOR;
     simplejs_ast_node_type_t node_type = is_unary ? unary_node_type : binary_node_type;
@@ -1164,7 +1181,7 @@ simplejs_status_t simplejs_parse_expression(
             }
         }
 
-        if (!is_operator(parser_ctx, operator_token))
+        if (!is_valid_token(parser_ctx, operator_token))
         {
             simplejs_present_parser_diagnostic(
                 parser_ctx, parser_ctx->current_ast_stack, operator_token,

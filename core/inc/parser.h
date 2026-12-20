@@ -95,6 +95,7 @@ typedef enum
     SIMPLEJS_AST_NODE_TYPE_VARDECL_LIST,
     SIMPLEJS_AST_NODE_TYPE_VARDECL,
     SIMPLEJS_AST_NODE_TYPE_FUNCDECL,
+    SIMPLEJS_AST_NODE_TYPE_FUNCEXPR,
 
     SIMPLEJS_AST_NODE_TYPE_ROOT,
 
@@ -281,6 +282,15 @@ bool simplejs_get_scoped_output_alt(
     simplejs_parser_ctx_t *parser_ctx, simplejs_ast_node_t *node, void *context, void *out,
     simplejs_get_scoped_callback_f callback,
     bool out_of_function_search);
+
+simplejs_token_t *simplejs_token_next(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **start_token);
+simplejs_token_t *simplejs_token_prev(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **start_token);
+simplejs_token_t *simplejs_token_peek(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **start_token);
+
+void simplejs_push_ast_to_stack(simplejs_parser_ctx_t *parser_ctx, simplejs_ast_node_t *node);
+void simplejs_pop_ast_from_stack(simplejs_parser_ctx_t *parser_ctx);
+
+simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **current_token, bool is_expression);
 
 const char *simplejs_get_ast_node_type_string(simplejs_ast_node_type_t type);
 simplejs_status_t simplejs_parse_expression(

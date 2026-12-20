@@ -1375,6 +1375,23 @@ simplejs_status_t simplejs_compile_ast_operation(simplejs_compiler_ctx_t *compil
         break;
     }
 
+    case SIMPLEJS_AST_NODE_TYPE_FUNCEXPR:
+    {
+        SIMPLEJS_ASSERT(side->children_list_count >= 1);
+
+        memclr(&instruct_tmp, sizeof(instruct_tmp));
+        simplejs_alloc_and_insert_temp(instruct_tmp.compiler_debug, side, compiler_debug_list, result, status);
+
+        instruct_tmp.instruction.opcode = SIMPLEJS_BYTECODE_OPCODE_SET_VAR_NATIVE_FUNCTION;
+        instruct_tmp.instruction.reg_1 = reg_info.reg_a;
+
+        instruct_tmp.symbol.label_id = (uintptr_t)side->context;
+
+        SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_instruction(compiler_ctx, instruct_tmp), result, status);
+
+        break;
+    }
+
     default:
         simplejs_printf("unknown '%s' type\n", simplejs_get_ast_node_type_string(side->type));
         SIMPLEJS_ASSERT("unknown side->type" && false);
@@ -2055,13 +2072,16 @@ simplejs_status_t simplejs_compile_ast_function(simplejs_compiler_ctx_t *compile
     simplejs_compiler_instruction_t instruct_tmp = {0};
     simplejs_compiler_ast_info_t ast_info = {0};
 
+    bool is_expression_function = function_node->type == SIMPLEJS_AST_NODE_TYPE_FUNCEXPR;
+
     ast_info.return_label_id = (uintptr_t)function_node;
 
-    if (function_context->name)
+    if (is_expression_function || function_context->name)
     {
         memclr(&instruct_tmp, sizeof(instruct_tmp));
         instruct_tmp.type = SIMPLEJS_COMPILER_INSTRUCTION_TYPE_LABEL_FUNCTION;
-        instruct_tmp.symbol.label_id = (uintptr_t)function_context->name->buffer;
+
+        instruct_tmp.symbol.label_id = is_expression_function ? (uintptr_t)function_context : (uintptr_t)function_context->name->buffer;
         simplejs_add_instruction(compiler_ctx, instruct_tmp);
     }
 
