@@ -735,7 +735,7 @@ static simplejs_status_t simplejs_nud(
         simplejs_push_ast_to_stack(parser_ctx, *out);
 
         simplejs_token_prev(parser_ctx, start_token);
-        status = simplejs_parse_tokens(parser_ctx, start_token, true);
+        status = simplejs_parse_tokens(parser_ctx, start_token, end_operators, end_operators_size, true);
         if (!SIMPLEJS_SUCCESS(status))
             goto result;
 

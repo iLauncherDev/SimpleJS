@@ -540,7 +540,7 @@ static void simplejs_add_children_ast(simplejs_parser_ctx_t *parser_ctx, simplej
     simplejs_insert_children_ast_to_parent(parent, children);
 }
 
-static simplejs_status_t simplejs_add_function_ast(simplejs_parser_ctx_t *parser_ctx, uint32_t flags, bool is_expression)
+static simplejs_status_t simplejs_add_function_ast(simplejs_parser_ctx_t *parser_ctx, uint32_t flags, char **end_operators, int end_operators_size, bool is_expression)
 {
     simplejs_status_t status = SIMPLEJS_STATUS_SUCCESS;
     simplejs_ast_function_context_t *current_function_context = parser_ctx->current_function_context_stack;
@@ -552,6 +552,8 @@ static simplejs_status_t simplejs_add_function_ast(simplejs_parser_ctx_t *parser
 
     SIMPLEJS_REQUIRE_SUCCESS(simplejs_alloc_full_function_context(&function_context), result, status);
     SIMPLEJS_REQUIRE_SUCCESS(simplejs_alloc_ast_node(node_type, &function_ast), result, status);
+    function_context->end_operators = end_operators;
+    function_context->end_operators_size = end_operators_size;
     function_context->ast_node = function_ast;
     function_ast->flags |= flags;
 
@@ -677,7 +679,7 @@ result:
     return status;
 }
 
-static simplejs_status_t simplejs_add_codeblock_ast(simplejs_parser_ctx_t *parser_ctx)
+static simplejs_status_t simplejs_add_codeblock_ast(simplejs_parser_ctx_t *parser_ctx, bool keep_state)
 {
     simplejs_ast_function_context_t *current_function_context = parser_ctx->current_function_context_stack;
     simplejs_status_t status = SIMPLEJS_STATUS_SUCCESS;
@@ -697,7 +699,8 @@ static simplejs_status_t simplejs_add_codeblock_ast(simplejs_parser_ctx_t *parse
     simplejs_add_children_ast(parser_ctx, scope_ast);
     simplejs_push_ast_to_stack(parser_ctx, scope_ast);
 
-    parser_ctx->state = SIMPLEJS_PARSER_STATE_CODEBLOCK;
+    if (!keep_state)
+        parser_ctx->state = SIMPLEJS_PARSER_STATE_CODEBLOCK;
 
 result:
     if (!SIMPLEJS_SUCCESS(status))
@@ -946,6 +949,12 @@ static simplejs_status_t simplejs_add_expression_ast(simplejs_parser_ctx_t *pars
     SIMPLEJS_REQUIRE_SUCCESS(simplejs_alloc_ast_expression_context(&expression_ctx), result, status);
 
     expression_ast->diagnostic_token = parser_ctx->current_token;
+
+    if (!end_operators)
+    {
+        end_operators = regular_end_operators;
+        end_operators_size = sizeof(regular_end_operators);
+    }
 
     expression_ctx->end_operators = end_operators;
     expression_ctx->end_operators_size = end_operators_size;
@@ -1273,7 +1282,7 @@ static simplejs_status_t check_code_expression(simplejs_parser_ctx_t *parser_ctx
 
     if (simplejs_check_token_operator(token, "{"))
     {
-        SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_codeblock_ast(parser_ctx), result, status);
+        SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_codeblock_ast(parser_ctx, false), result, status);
         goto result;
     }
 
@@ -1321,7 +1330,7 @@ void simplejs_present_parser_diagnostic(
     simplejs_present_diagnostic_message(&diagnostic_message);
 }
 
-simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **current_token, bool is_expression)
+simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **current_token, char **end_operators, int end_operators_size, bool is_expression)
 {
     simplejs_status_t status = SIMPLEJS_STATUS_SUCCESS;
     simplejs_token_ctx_t *token_ctx = parser_ctx->token_ctx;
@@ -1351,7 +1360,11 @@ simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simpl
 
             if (simplejs_check_token_keyword(token, "function"))
             {
-                SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_function_ast(parser_ctx, 0, is_expression), result, status);
+                SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_function_ast(parser_ctx, 0, end_operators, end_operators_size, is_expression), result, status);
+
+                end_operators = NULL;
+                end_operators_size = 0;
+                is_expression = false;
                 break;
             }
 
@@ -1412,7 +1425,7 @@ simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simpl
 
             if (simplejs_check_token_operator(token, "{"))
             {
-                SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_codeblock_ast(parser_ctx), result, status);
+                SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_codeblock_ast(parser_ctx, false), result, status);
                 break;
             }
 
@@ -1568,10 +1581,22 @@ simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simpl
 
         case SIMPLEJS_PARSER_STATE_FUNCDECL_BLOCK:
         {
+            simplejs_ast_function_context_t *function_context = parser_ctx->current_ast_stack->context;
+            simplejs_ast_scope_context_t *scope_context = simplejs_get_list_entry_structure(function_context->scope_stack.next);
+
             if (simplejs_check_token_operator(token, "{"))
             {
                 parser_ctx->state = SIMPLEJS_PARSER_STATE_FUNCDECL_END;
-                simplejs_add_codeblock_ast(parser_ctx);
+                simplejs_add_codeblock_ast(parser_ctx, false);
+                break;
+            }
+
+            if (simplejs_check_token_operator(token, "=>"))
+            {
+                parser_ctx->state = SIMPLEJS_PARSER_STATE_FUNCDECL_END_W_CODEBLOCK;
+                simplejs_add_codeblock_ast(parser_ctx, true);
+                simplejs_add_return_ast(parser_ctx);
+                ///simplejs_add_expression_ast(parser_ctx, function_context->end_operators, function_context->end_operators_size);
                 break;
             }
 
@@ -1582,7 +1607,16 @@ simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simpl
         }
 
         case SIMPLEJS_PARSER_STATE_FUNCDECL_END:
+        case SIMPLEJS_PARSER_STATE_FUNCDECL_END_W_CODEBLOCK:
         {
+            bool leave_codeblock = parser_ctx->state == SIMPLEJS_PARSER_STATE_FUNCDECL_END_W_CODEBLOCK;
+
+            if (leave_codeblock)
+            {
+                simplejs_leave_codeblock(parser_ctx);
+                simplejs_pop_ast_from_stack(parser_ctx);
+            }
+
             bool is_function_expression = parser_ctx->current_ast_stack->type == SIMPLEJS_AST_NODE_TYPE_FUNCEXPR;
 
             if (!is_function_expression)
@@ -1677,7 +1711,7 @@ simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simpl
 
             if (simplejs_check_token_keyword(token, "function"))
             {
-                SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_function_ast(parser_ctx, SIMPLEJS_AST_NODE_FLAG_IS_CLASS_AST_NODE, false), result, status);
+                SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_function_ast(parser_ctx, SIMPLEJS_AST_NODE_FLAG_IS_CLASS_AST_NODE, NULL, 0, false), result, status);
                 break;
             }
 
@@ -1988,17 +2022,12 @@ simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simpl
 
         case SIMPLEJS_PARSER_STATE_RETURN_EXPRESSION:
         {
-            if (simplejs_check_token_operator(token, ";"))
-            {
-                simplejs_pop_ast_from_stack(parser_ctx);
-
-                break;
-            }
+            simplejs_ast_function_context_t *current_function_context = parser_ctx->current_function_context_stack;
 
             simplejs_token_prev(parser_ctx, current_token);
 
             parser_ctx->state = SIMPLEJS_PARSER_STATE_RETURN_END;
-            SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_expression_ast(parser_ctx, regular_end_operators, sizeof(regular_end_operators)), result, status);
+            SIMPLEJS_REQUIRE_SUCCESS(simplejs_add_expression_ast(parser_ctx, current_function_context->end_operators, current_function_context->end_operators_size), result, status);
             break;
         }
 
@@ -2059,7 +2088,7 @@ simplejs_status_t SIMPLEJS_API simplejs_tokens_to_ast(simplejs_token_ctx_t *toke
     simplejs_list_entry_t *end_token = &token_ctx->token_list;
     simplejs_list_entry_t *current_token = end_token->next;
 
-    SIMPLEJS_REQUIRE_SUCCESS(simplejs_parse_tokens(parser_ctx, &current_token, false), result, status);
+    SIMPLEJS_REQUIRE_SUCCESS(simplejs_parse_tokens(parser_ctx, &current_token, NULL, 0, false), result, status);
 
     simplejs_leave_codeblock(parser_ctx);
 

@@ -117,6 +117,7 @@ typedef enum
     SIMPLEJS_PARSER_STATE_FUNCDECL_ARGS,
     SIMPLEJS_PARSER_STATE_FUNCDECL_BLOCK,
     SIMPLEJS_PARSER_STATE_FUNCDECL_END,
+    SIMPLEJS_PARSER_STATE_FUNCDECL_END_W_CODEBLOCK,
 
     SIMPLEJS_PARSER_STATE_CLASSDECL_NAME,
     SIMPLEJS_PARSER_STATE_CLASSDECL_FLAGS,
@@ -200,6 +201,9 @@ typedef struct simplejs_ast_scope_context
 typedef struct simplejs_ast_function_context
 {
     bool _process_arg;
+
+    char **end_operators;
+    int end_operators_size;
 
     simplejs_ast_node_t *ast_node;
 
@@ -290,7 +294,7 @@ simplejs_token_t *simplejs_token_peek(simplejs_parser_ctx_t *parser_ctx, simplej
 void simplejs_push_ast_to_stack(simplejs_parser_ctx_t *parser_ctx, simplejs_ast_node_t *node);
 void simplejs_pop_ast_from_stack(simplejs_parser_ctx_t *parser_ctx);
 
-simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **current_token, bool is_expression);
+simplejs_status_t simplejs_parse_tokens(simplejs_parser_ctx_t *parser_ctx, simplejs_list_entry_t **current_token, char **end_operators, int end_operators_size, bool is_expression);
 
 const char *simplejs_get_ast_node_type_string(simplejs_ast_node_type_t type);
 simplejs_status_t simplejs_parse_expression(
